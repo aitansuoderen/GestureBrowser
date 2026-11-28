@@ -150,15 +150,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchOverlay: SearchOverlay
     private val playerJs by lazy { assets.open("player.js").bufferedReader().use { it.readText() } }
 
-    /** missav 用自己的 filters=uncensored-leak 参数筛选无码；换掉已有的 filters 值，其余参数保留 */
-    private fun missavFilterUrl(url: String, uncensored: Boolean): String {
-        val u = Uri.parse(url)
-        val keep = LinkedHashMap<String, String>()
-        for (k in u.queryParameterNames) if (k != "filters" && k != "page") u.getQueryParameter(k)?.let { keep[k] = it }
-        val b = u.buildUpon().clearQuery()
-        for ((k, v) in keep) b.appendQueryParameter(k, v)
-        if (uncensored) b.appendQueryParameter("filters", "uncensored-leak")
-        return b.build().toString()
+    private val cardFilterJs by lazy { assets.open("cardfilter.js").bufferedReader().use { it.readText() } }
+
+    /** 列表过滤模式：off 关闭 / uncensored 只看无码 / censored 只看有码 */
+    private var cardFilterMode: String
+        get() = prefs.getString("card_filter", "off") ?: "off"
+        set(v) { prefs.edit().putString("card_filter", v).apply() }
+
+    private fun injectCardFilter(view: WebView) {
+        val m = cardFilterMode
+        view.evaluateJavascript("window.__gbcf?1:0") { r ->
+            if (r == "1") view.evaluateJavascript("window.__gbcf('$m')", null)
+            else view.evaluateJavascript("window.__gbcfInit='$m';$cardFilterJs", null)
+        }
     }
     @Volatile private var lastPlayerTap = 0L
     private fun recentPlayerTap() = android.os.SystemClock.uptimeMillis() - lastPlayerTap < 2000
@@ -566,6 +570,7 @@ class MainActivity : AppCompatActivity() {
                 history.add(view.title ?: url, url)
                 injectPasswordJs(view)
                 injectPlayer(view)
+                if (cardFilterMode != "off") injectCardFilter(view)
                 if (isVisibleTab(view) && !urlInput.hasFocus()) urlInput.setText(url)
                 view.postDelayed({
                     if (isVisibleTab(view)) { captureSnapshot(view); if (!tabTray.isShown) captureThumb() }
@@ -827,14 +832,33 @@ class MainActivity : AppCompatActivity() {
                     tabs.forEach { t -> t.settings.userAgentString = if (desktopMode) DESKTOP_UA else defaultUA }
                     if (!onHome) webView.reload()
                 },
-                Ui.SheetItem(R.drawable.ic_menu_lines,
-                    if (Uri.parse(url ?: "").getQueryParameter("filters") == "uncensored-leak") "取消只看无码" else "只看无码",
-                    url != null && (Uri.parse(url).host ?: "").contains("missav")) {
-                    val on = Uri.parse(url!!).getQueryParameter("filters") == "uncensored-leak"
-                    webView.loadUrl(missavFilterUrl(url, !on))
-                }
+                Ui.SheetItem(R.drawable.ic_menu_lines, "列表过滤：" + when (cardFilterMode) {
+                    "uncensored" -> "只看无码"; "censored" -> "只看有码"; else -> "关闭"
+                }) { pickCardFilter() }
             )
         )
+    }
+
+    private fun pickCardFilter() {
+        val modes = arrayOf("off", "uncensored", "censored")
+        val labels = arrayOf("关闭", "只看无码", "只看有码")
+        AlertDialog.Builder(this)
+            .setTitle("列表过滤（按卡片「无码」角标）")
+            .setSingleChoiceItems(labels, modes.indexOf(cardFilterMode).coerceAtLeast(0)) { d, i ->
+                cardFilterMode = modes[i]
+                tabs.forEach { t -> if (t.url != null) injectCardFilter(t) }
+                d.dismiss()
+                if (i == 0) { toast("已关闭列表过滤"); return@setSingleChoiceItems }
+                toast("已开启：${labels[i]}")
+                if (!onHome) webView.postDelayed({
+                    webView.evaluateJavascript("window.__gbcfInfo||''") { r ->
+                        val hid = r.trim('"').split(",").getOrNull(1)?.toIntOrNull() ?: 0
+                        if (hid == 0) toast("本页没找到带「无码」角标的影片，未隐藏任何卡片")
+                    }
+                }, 800)
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun copy(text: String, msg: String = "已复制") {
