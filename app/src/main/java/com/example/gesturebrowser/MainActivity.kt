@@ -846,8 +846,16 @@ class MainActivity : AppCompatActivity() {
             .setSingleChoiceItems(labels, modes.indexOf(cardFilterMode).coerceAtLeast(0)) { d, i ->
                 cardFilterMode = modes[i]
                 tabs.forEach { t -> if (t.url != null) injectCardFilter(t) }
-                toast(if (i == 0) "已关闭列表过滤" else "已开启：${labels[i]}")
                 d.dismiss()
+                if (i == 0) { toast("已关闭列表过滤"); return@setSingleChoiceItems }
+                toast("已开启：${labels[i]}")
+                if (!onHome) webView.postDelayed({
+                    webView.evaluateJavascript("window.__gbcfInfo||''") { r ->
+                        val parts = r.trim('"').split(",")
+                        val hid = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (hid == 0) toast("本页未找到带角标的影片，未隐藏任何卡片")
+                    }
+                }, 800)
             }
             .setNegativeButton("取消", null)
             .show()
