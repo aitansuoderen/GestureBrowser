@@ -18,8 +18,8 @@ android {
         applicationId = "com.example.gesturebrowser"
         minSdk = 29
         targetSdk = 35
-        versionCode = 26
-        versionName = "3.6"
+        versionCode = 27
+        versionName = "3.7"
     }
 
     signingConfigs {

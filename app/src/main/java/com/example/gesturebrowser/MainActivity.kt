@@ -149,6 +149,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pullRefresh: PullRefresh
     private lateinit var searchOverlay: SearchOverlay
     private val playerJs by lazy { assets.open("player.js").bufferedReader().use { it.readText() } }
+    private val cardFilterJs by lazy { assets.open("cardfilter.js").bufferedReader().use { it.readText() } }
+
+    /** 列表过滤模式：off 关闭 / uncensored 只看无码 / censored 只看有码 */
+    private var cardFilterMode: String
+        get() = prefs.getString("card_filter", "off") ?: "off"
+        set(v) { prefs.edit().putString("card_filter", v).apply() }
+
+    private fun injectCardFilter(view: WebView) {
+        val m = cardFilterMode
+        view.evaluateJavascript("window.__gbcf?1:0") { r ->
+            if (r == "1") view.evaluateJavascript("window.__gbcf('$m')", null)
+            else view.evaluateJavascript("window.__gbcfInit='$m';$cardFilterJs", null)
+        }
+    }
     @Volatile private var lastPlayerTap = 0L
     private fun recentPlayerTap() = android.os.SystemClock.uptimeMillis() - lastPlayerTap < 2000
 
@@ -555,6 +569,7 @@ class MainActivity : AppCompatActivity() {
                 history.add(view.title ?: url, url)
                 injectPasswordJs(view)
                 injectPlayer(view)
+                if (cardFilterMode != "off") injectCardFilter(view)
                 if (isVisibleTab(view) && !urlInput.hasFocus()) urlInput.setText(url)
                 view.postDelayed({
                     if (isVisibleTab(view)) { captureSnapshot(view); if (!tabTray.isShown) captureThumb() }
@@ -815,9 +830,27 @@ class MainActivity : AppCompatActivity() {
                     desktopMode = !desktopMode
                     tabs.forEach { t -> t.settings.userAgentString = if (desktopMode) DESKTOP_UA else defaultUA }
                     if (!onHome) webView.reload()
-                }
+                },
+                Ui.SheetItem(R.drawable.ic_menu_lines, "列表过滤：" + when (cardFilterMode) {
+                    "uncensored" -> "只看无码"; "censored" -> "只看有码"; else -> "关闭"
+                }) { pickCardFilter() }
             )
         )
+    }
+
+    private fun pickCardFilter() {
+        val modes = arrayOf("off", "uncensored", "censored")
+        val labels = arrayOf("关闭", "只看无码", "只看有码")
+        AlertDialog.Builder(this)
+            .setTitle("列表过滤")
+            .setSingleChoiceItems(labels, modes.indexOf(cardFilterMode).coerceAtLeast(0)) { d, i ->
+                cardFilterMode = modes[i]
+                tabs.forEach { t -> if (t.url != null) injectCardFilter(t) }
+                toast(if (i == 0) "已关闭列表过滤" else "已开启：${labels[i]}")
+                d.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun copy(text: String, msg: String = "已复制") {
